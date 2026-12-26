@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@theme {
+  /* Santa: Appetite & Urgency Theme (Light Mode) */
+  --color-canvas: #FFFDF9;
+  --color-surface: #FFFFFF;
+  --color-ink: #1A1A1A;
+  --color-ink-muted: #5C5C5C;
+  --color-border-warm: #EFE9DF;
+
+  /* Primary Action / Urgency */
+  --color-urgency: #E53935;
+  --color-urgency-hover: #C62828;
+  --color-urgency-soft: #FFEBEE;
+
+  /* Secondary Accent / Appetite */
+  --color-appetite: #FF6D00;
+  --color-appetite-hover: #E65100;
+  --color-appetite-soft: #FFF3E0;
+
+  /* Highlight Accent */
+  --color-gold: #FFC107;
+  --color-gold-soft: #FFF8E1;
+
+  /* Semantic Pickup / Freshness */
+  --color-fresh: #16A34A;
+  --color-fresh-soft: #DCFCE7;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
