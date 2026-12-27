@@ -47,11 +47,20 @@ create table if not exists public.orders (
   quantity integer not null default 1 check (quantity > 0),
   total_price integer not null check (total_price >= 0),
   pickup_pin char(4) not null,
-  status text not null default 'ready' check (status in ('pending', 'ready', 'redeemed', 'cancelled')),
+  status text not null default 'ready' check (status in ('pending', 'paid', 'ready', 'redeemed', 'cancelled')),
+  razorpay_order_id text,
+  razorpay_payment_id text,
   issue_photo_url text,
   issue_note text,
   created_at timestamptz not null default now()
 );
+
+-- Idempotent migration for existing databases
+alter table public.orders add column if not exists razorpay_order_id text;
+alter table public.orders add column if not exists razorpay_payment_id text;
+alter table public.orders drop constraint if exists orders_status_check;
+alter table public.orders add constraint orders_status_check
+  check (status in ('pending', 'paid', 'ready', 'redeemed', 'cancelled'));
 
 create index if not exists idx_deals_active_feed
   on public.deals (is_active, quantity_left, expires_at);

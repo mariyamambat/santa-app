@@ -77,7 +77,9 @@ interface DbOrderRow {
   quantity: number;
   total_price: number;
   pickup_pin: string;
-  status: 'pending' | 'ready' | 'redeemed' | 'cancelled';
+  status: 'pending' | 'paid' | 'ready' | 'redeemed' | 'cancelled';
+  razorpay_order_id?: string | null;
+  razorpay_payment_id?: string | null;
   issue_photo_url: string | null;
   issue_note: string | null;
   created_at: string;
@@ -628,7 +630,7 @@ export async function verifyAndRedeemPin(
     .select('*, deals(title)')
     .eq('shop_id', shopId)
     .eq('pickup_pin', pin)
-    .eq('status', 'ready')
+    .in('status', ['ready', 'paid'])
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
