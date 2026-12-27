@@ -1,18 +1,57 @@
 import crypto from 'node:crypto';
+import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
-function getServerSupabase(authHeader?: string | null) {
+async function getServerSupabase(authHeader?: string | null) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
-  const key =
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
+  const anonKey =
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??
     '';
 
-  if (!url || !key) return null;
+  if (!url || (!serviceRoleKey && !anonKey)) return null;
 
-  return createClient(url, key, {
-    global: authHeader ? { headers: { Authorization: authHeader } } : undefined,
+  // Prefer server-side admin client when SUPABASE_SERVICE_ROLE_KEY is set
+  // so RLS never blocks reading/updating orders after signature verification.
+  if (serviceRoleKey) {
+    return createClient(url, serviceRoleKey, {
+      auth: {
+        autoRefreshToken: false,
+        persistSession: false,
+      },
+    });
+  }
+
+  // Fallback: forward Authorization header or session access token from cookies
+  let bearer = authHeader ?? '';
+  if (!bearer) {
+    const cookieStore = await cookies();
+    const authCookie = cookieStore
+      .getAll()
+      .find((c) => c.name.endsWith('-auth-token'));
+    if (authCookie?.value) {
+      try {
+        const parsed = JSON.parse(authCookie.value) as
+          | { access_token?: string }
+          | [string, ...string[]];
+        const token = Array.isArray(parsed)
+          ? parsed[0]
+          : parsed.access_token;
+        if (token) bearer = `Bearer ${token}`;
+      } catch {
+        // Ignore malformed cookie
+      }
+    }
+  }
+
+  return createClient(url, anonKey, {
+    global: bearer ? { headers: { Authorization: bearer } } : undefined,
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
   });
 }
 
@@ -26,7 +65,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const supabase = getServerSupabase(request.headers.get('authorization'));
+    const supabase = await getServerSupabase(
+      request.headers.get('authorization'),
+    );
     if (!supabase) {
       return NextResponse.json(
         { error: 'Supabase is not configured.' },
@@ -74,20 +115,24 @@ export async function POST(request: Request) {
       );
     }
 
-    // Fetch the order so we know deal_id, quantity, and pickup_pin
+    // Look up the pending order by dbOrderId or razorpay_order_id
     const orderQuery = dbOrderId
-      ? supabase.from('orders').select('*').eq('id', dbOrderId).single()
+      ? supabase.from('orders').select('*').eq('id', dbOrderId).maybeSingle()
       : supabase
           .from('orders')
           .select('*')
           .eq('razorpay_order_id', razorpay_order_id)
-          .single();
+          .maybeSingle();
 
     const { data: existingOrder, error: fetchError } = await orderQuery;
 
     if (fetchError || !existingOrder) {
       return NextResponse.json(
-        { error: 'Matching order not found.' },
+        {
+          error:
+            fetchError?.message ??
+            'Matching order not found. Ensure SUPABASE_SERVICE_ROLE_KEY is set in .env.local if RLS restricts public.orders.',
+        },
         { status: 404 },
       );
     }

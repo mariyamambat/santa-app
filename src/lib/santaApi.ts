@@ -1,13 +1,5 @@
 import { LIVE_BATCH_BUCKET, supabase } from '@/lib/supabase';
-import { getFlashDropById, getFlashDropsWithVendors } from '@/data/mockDrops';
-import {
-  createOrder as createLocalOrder,
-  getDropForOrder,
-  getOrderById as getLocalOrderById,
-  loadOrders as loadLocalOrders,
-  updateOrderStatus as updateLocalOrderStatus,
-  type StoredOrder,
-} from '@/lib/orderStore';
+import type { StoredOrder } from '@/lib/orderStore';
 import type {
   ConditionTag,
   FlashDropWithVendor,
@@ -171,7 +163,7 @@ function mapDbOrderToUi(row: DbOrderRow): StoredOrder {
 // ============================================================================
 export async function fetchActiveDeals(): Promise<FlashDropWithVendor[]> {
   if (!supabase) {
-    return getFlashDropsWithVendors();
+    return [];
   }
 
   const { data, error } = await supabase
@@ -182,9 +174,8 @@ export async function fetchActiveDeals(): Promise<FlashDropWithVendor[]> {
     .gt('expires_at', new Date().toISOString())
     .order('created_at', { ascending: false });
 
-  if (error || !data || data.length === 0) {
-    // Graceful fallback to mock drops if table is empty or unreachable
-    return getFlashDropsWithVendors();
+  if (error || !data) {
+    return [];
   }
 
   return (data as DbDealRow[]).map(mapDbDealToUi);
@@ -197,7 +188,7 @@ export async function fetchDealById(
   id: string,
 ): Promise<FlashDropWithVendor | undefined> {
   if (!supabase) {
-    return getFlashDropById(id);
+    return undefined;
   }
 
   const { data, error } = await supabase
@@ -207,7 +198,7 @@ export async function fetchDealById(
     .maybeSingle();
 
   if (error || !data) {
-    return getFlashDropById(id);
+    return undefined;
   }
 
   return mapDbDealToUi(data as DbDealRow);
@@ -224,7 +215,7 @@ export async function checkoutDeal(params: {
   const { drop, quantity, buyerId } = params;
 
   if (!supabase) {
-    return createLocalOrder({ drop, quantity });
+    throw new Error('Supabase is not configured.');
   }
 
   const pickupPin = String(Math.floor(1000 + Math.random() * 9000));
@@ -245,8 +236,7 @@ export async function checkoutDeal(params: {
     .single();
 
   if (orderError || !orderData) {
-    // Fallback to local store if using a mock drop ID not in Supabase
-    return createLocalOrder({ drop, quantity });
+    throw new Error(orderError?.message ?? 'Could not create order.');
   }
 
   const nextQtyLeft = Math.max(0, drop.remainingQuantity - quantity);
@@ -293,15 +283,13 @@ export async function fetchBuyerOrders(
   buyerId?: string,
 ): Promise<OrderWithDrop[]> {
   if (!supabase) {
-    return loadLocalOrders().map((order) => ({
-      order,
-      drop: getDropForOrder(order.dropId),
-    }));
+    return [];
   }
 
   let query = supabase
     .from('orders')
     .select('*, deals(*, shops(*))')
+    .in('status', ['paid', 'ready', 'redeemed'])
     .order('created_at', { ascending: false });
 
   if (buyerId) {
@@ -316,7 +304,7 @@ export async function fetchBuyerOrders(
 
   return (data as DbOrderRow[]).map((row) => ({
     order: mapDbOrderToUi(row),
-    drop: row.deals ? mapDbDealToUi(row.deals) : getDropForOrder(row.deal_id),
+    drop: row.deals ? mapDbDealToUi(row.deals) : undefined,
   }));
 }
 
@@ -324,10 +312,7 @@ export async function fetchOrderWithDrop(
   orderId: string,
 ): Promise<OrderWithDrop | null> {
   if (!supabase) {
-    const local = getLocalOrderById(orderId);
-    return local
-      ? { order: local, drop: getDropForOrder(local.dropId) }
-      : null;
+    return null;
   }
 
   const { data, error } = await supabase
@@ -337,22 +322,18 @@ export async function fetchOrderWithDrop(
     .maybeSingle();
 
   if (error || !data) {
-    const local = getLocalOrderById(orderId);
-    return local
-      ? { order: local, drop: getDropForOrder(local.dropId) }
-      : null;
+    return null;
   }
 
   const row = data as DbOrderRow;
   return {
     order: mapDbOrderToUi(row),
-    drop: row.deals ? mapDbDealToUi(row.deals) : getDropForOrder(row.deal_id),
+    drop: row.deals ? mapDbDealToUi(row.deals) : undefined,
   };
 }
 
 export async function redeemOrderById(orderId: string): Promise<void> {
   if (!supabase) {
-    updateLocalOrderStatus(orderId, 'PICKED_UP');
     return;
   }
 

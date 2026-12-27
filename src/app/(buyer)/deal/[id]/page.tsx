@@ -3,6 +3,8 @@ import { fetchDealById } from '@/lib/santaApi';
 import { DealDetailCheckout } from '@/components/buyer/DealDetailCheckout';
 
 export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+export const fetchCache = 'force-no-store';
 
 interface DealPageProps {
   params: Promise<{ id: string }>;
