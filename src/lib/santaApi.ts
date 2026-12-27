@@ -461,6 +461,49 @@ export async function createVendorShop(params: {
   };
 }
 
+/**
+ * Computes the Postgres UTC ISO timestamp for the end of a vendor's pickup_window
+ * in IST (Asia/Kolkata, +05:30). If the end time has already passed today in IST,
+ * rolls over to tomorrow's date so the deal does not expire immediately.
+ */
+export function computePickupWindowExpiresAt(pickupWindow: string): string {
+  const parts = pickupWindow.split(/[–-]/);
+  const endPart = (parts[parts.length - 1] ?? '').trim();
+  const match = endPart.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i);
+
+  if (!match) {
+    return new Date(Date.now() + 90 * 60_000).toISOString();
+  }
+
+  let hour = Number(match[1]);
+  const minute = Number(match[2] ?? '0');
+  const meridiem = match[3].toUpperCase();
+
+  if (meridiem === 'PM' && hour < 12) hour += 12;
+  if (meridiem === 'AM' && hour === 12) hour = 0;
+
+  const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+  const nowUtcMs = Date.now();
+  const istNow = new Date(nowUtcMs + IST_OFFSET_MS);
+
+  let targetUtcMs =
+    Date.UTC(
+      istNow.getUTCFullYear(),
+      istNow.getUTCMonth(),
+      istNow.getUTCDate(),
+      hour,
+      minute,
+      0,
+      0,
+    ) - IST_OFFSET_MS;
+
+  if (targetUtcMs <= nowUtcMs) {
+    targetUtcMs += 24 * 60 * 60 * 1000;
+  }
+
+  return new Date(targetUtcMs).toISOString();
+}
+
 export async function publishVendorDeal(params: {
   shopId: string;
   title: string;
@@ -497,7 +540,7 @@ export async function publishVendorDeal(params: {
     );
   }
 
-  const expiresAt = new Date(Date.now() + 90 * 60_000).toISOString();
+  const expiresAt = computePickupWindowExpiresAt(params.pickupWindow);
 
   const { data, error } = await supabase
     .from('deals')
@@ -611,19 +654,39 @@ export async function verifyAndRedeemPin(
     .select('*, deals(title)')
     .eq('shop_id', shopId)
     .eq('pickup_pin', pin)
-    .in('status', ['ready', 'paid'])
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
 
-  if (error || !data) {
+  if (error) {
     return {
       ok: false,
-      message: `No active pickup found for PIN ${pin} at your shop.`,
+      message: error.message || 'Could not verify PIN. Please try again.',
+    };
+  }
+
+  if (!data) {
+    return {
+      ok: false,
+      message: `PIN ${pin} not found at your shop.`,
     };
   }
 
   const row = data as DbOrderRow & { deals?: { title: string } | null };
+
+  if (row.status === 'redeemed') {
+    return {
+      ok: false,
+      message: `PIN ${pin} was already redeemed.`,
+    };
+  }
+
+  if (row.status !== 'ready' && row.status !== 'paid') {
+    return {
+      ok: false,
+      message: `Order for PIN ${pin} is ${row.status} and cannot be picked up.`,
+    };
+  }
 
   const { error: updateError } = await supabase
     .from('orders')

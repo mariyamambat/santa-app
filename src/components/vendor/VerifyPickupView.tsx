@@ -40,11 +40,19 @@ export function VerifyPickupView({ shopId }: VerifyPickupViewProps) {
   const handleMarkPickedUp = async () => {
     if (pin.length !== 4 || isVerifying) return;
     setIsVerifying(true);
-    const res = await verifyAndRedeemPin(shopId, pin);
-    setResult(res);
-    setIsVerifying(false);
-    if (res.ok) {
-      setPin('');
+    try {
+      const res = await verifyAndRedeemPin(shopId, pin);
+      setResult(res);
+      if (res.ok) {
+        setPin('');
+      }
+    } catch {
+      setResult({
+        ok: false,
+        message: 'Network error while verifying PIN. Please try again.',
+      });
+    } finally {
+      setIsVerifying(false);
     }
   };
 
